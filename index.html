@@ -409,8 +409,8 @@
         </div>
 
         <div class="buttons">
-          <button id="toggle" class="btn primary" type="button" disabled>开始</button>
-          <button id="reset" class="btn ghost" type="button" disabled>重置</button>
+          <button id="toggle" class="btn primary" type="button">开始</button>
+          <button id="reset" class="btn ghost" type="button">重置</button>
         </div>
 
         <p class="hint">
@@ -450,6 +450,7 @@
       const statPeriod = document.getElementById('stat-period');
 
       const DEG = Math.PI / 180;
+      const H = 1 / 480; // 物理积分子步长（秒）
 
       // ---------- 参数与状态 ----------
       const state = {
@@ -457,6 +458,11 @@
         g: parseFloat(gravityInput.value),
         theta0: parseFloat(angleInput.value) * DEG,
         theta: 0,
+        omega: 0, // 角速度（rad/s）
+        t: 0, // 仿真时间（s）
+        running: false,
+        started: false,
+        accumulator: 0,
       };
       state.theta = state.theta0;
 
@@ -710,31 +716,143 @@
         chartCtx.restore();
       }
 
-      // ---------- 滑块交互（静态预览） ----------
+      // ---------- 非线性单摆动力学 ----------
+      // 角加速度：θ'' = −(g / L)·sin θ
+      function accel(theta) {
+        return -(state.g / state.L) * Math.sin(theta);
+      }
+
+      // 四阶龙格-库塔（RK4）：把二阶方程拆成 (θ, ω) 一阶方程组
+      function integrate(h) {
+        const th = state.theta;
+        const om = state.omega;
+
+        const k1th = om;
+        const k1om = accel(th);
+
+        const k2th = om + (h / 2) * k1om;
+        const k2om = accel(th + (h / 2) * k1th);
+
+        const k3th = om + (h / 2) * k2om;
+        const k3om = accel(th + (h / 2) * k2th);
+
+        const k4th = om + h * k3om;
+        const k4om = accel(th + h * k3th);
+
+        state.theta = th + (h / 6) * (k1th + 2 * k2th + 2 * k3th + k4th);
+        state.omega = om + (h / 6) * (k1om + 2 * k2om + 2 * k3om + k4om);
+        state.t += h;
+      }
+
+      // ---------- 控制与数值同步 ----------
+      function syncStats() {
+        statAngle.textContent = (state.theta / DEG).toFixed(1);
+        statOmega.textContent = state.omega.toFixed(2);
+        statTime.textContent = state.t.toFixed(2);
+        statPeriod.textContent = state.g > 0.001
+          ? (2 * Math.PI * Math.sqrt(state.L / state.g)).toFixed(2)
+          : '—';
+      }
+
+      function updateToggle() {
+        if (state.running) {
+          toggleBtn.textContent = '暂停';
+        } else {
+          toggleBtn.textContent = state.started ? '继续' : '开始';
+        }
+        toggleBtn.setAttribute('aria-pressed', String(state.running));
+      }
+
+      function toggle() {
+        state.running = !state.running;
+        if (state.running) state.started = true;
+        state.accumulator = 0; // 暂停后不补算流逝的时间
+        updateToggle();
+      }
+
+      function reset() {
+        state.running = false;
+        state.started = false;
+        state.theta = state.theta0;
+        state.omega = 0;
+        state.t = 0;
+        state.accumulator = 0;
+        updateToggle();
+        syncStats();
+        drawScene();
+        drawChartPlaceholder();
+      }
+
+      // ---------- 滑块交互 ----------
       lengthInput.addEventListener('input', () => {
         state.L = parseFloat(lengthInput.value);
         lengthValue.textContent = state.L.toFixed(2) + ' m';
+        syncStats();
         drawScene();
       });
 
       angleInput.addEventListener('input', () => {
         state.theta0 = parseFloat(angleInput.value) * DEG;
-        state.theta = state.theta0;
         angleValue.textContent = parseFloat(angleInput.value).toFixed(0) + '°';
-        statAngle.textContent = (state.theta / DEG).toFixed(1);
-        drawScene();
+        // 未开始时可直接预览；运行中或暂停时需重置后生效
+        if (!state.started) {
+          state.theta = state.theta0;
+          state.omega = 0;
+          syncStats();
+          drawScene();
+        }
       });
 
       gravityInput.addEventListener('input', () => {
         state.g = parseFloat(gravityInput.value);
         gravityValue.textContent = state.g.toFixed(2) + ' m/s²';
-        statPeriod.textContent = state.g > 0.001
-          ? (2 * Math.PI * Math.sqrt(state.L / state.g)).toFixed(2)
-          : '—';
+        syncStats();
       });
 
-      // 初始化渲染
+      // ---------- 按钮与快捷键 ----------
+      toggleBtn.addEventListener('click', toggle);
+      resetBtn.addEventListener('click', reset);
+
+      document.addEventListener('keydown', (e) => {
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'BUTTON') return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          toggle();
+        } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          reset();
+        }
+      });
+
+      // ---------- 主循环：固定步长物理 + 逐帧渲染 ----------
+      let lastFrame = performance.now();
+
+      function frame(now) {
+        const frameDt = Math.min((now - lastFrame) / 1000, 0.05);
+        lastFrame = now;
+
+        if (state.running) {
+          state.accumulator += frameDt;
+          let steps = 0;
+          while (state.accumulator >= H && steps < 48) {
+            integrate(H);
+            state.accumulator -= H;
+            steps += 1;
+          }
+          if (steps === 48) state.accumulator = 0; // 防止卡顿后过度追帧
+        }
+
+        drawScene();
+        drawChartPlaceholder();
+        syncStats();
+        requestAnimationFrame(frame);
+      }
+
+      // ---------- 初始化 ----------
+      updateToggle();
+      syncStats();
       resize();
+      requestAnimationFrame(frame);
     })();
   </script>
 </body>
