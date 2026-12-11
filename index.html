@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>交互式单摆仿真</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel-border: rgba(148, 163, 184, 0.14);
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --accent-2: #a78bfa;
+    --radius: 20px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { min-height: 100%; }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 700px at 15% -10%, rgba(56, 189, 248, 0.16), transparent 60%),
+      radial-gradient(900px 600px at 105% 10%, rgba(167, 139, 250, 0.14), transparent 55%),
+      linear-gradient(180deg, #0a1322 0%, #070b14 55%, #05080f 100%);
+    color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1180px;
+    min-height: 100vh;
+    margin: 0 auto;
+    padding: 32px 24px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+
+  .hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: clamp(24px, 3vw, 34px);
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    background: linear-gradient(115deg, #f0f9ff, #7dd3fc 45%, #a78bfa);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    letter-spacing: 0.04em;
+  }
+
+  .badge {
+    padding: 7px 12px;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.08);
+    color: #9cc9e8;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 20px;
+    align-items: stretch;
+  }
+
+  .stage {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .canvas-card,
+  .chart-card,
+  .panel {
+    border: 1px solid var(--panel-border);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(20, 30, 48, 0.9), rgba(13, 20, 34, 0.86));
+    box-shadow: 0 20px 50px rgba(2, 8, 20, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .canvas-card {
+    position: relative;
+    height: clamp(360px, 56vh, 560px);
+    overflow: hidden;
+  }
+
+  #scene {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .canvas-tag {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    padding: 5px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    border-radius: 8px;
+    background: rgba(7, 13, 24, 0.55);
+    color: rgba(148, 197, 232, 0.7);
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 12px;
+    backdrop-filter: blur(6px);
+  }
+
+  .chart-card { padding: 16px 16px 10px; }
+
+  .chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .chart-legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: "Cascadia Code", Consolas, monospace;
+  }
+
+  .chart-legend i {
+    display: inline-block;
+    width: 16px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #38bdf8, #a78bfa);
+  }
+
+  #chart {
+    display: block;
+    width: 100%;
+    height: 170px;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 20px;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 12px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.1);
+    border-radius: 14px;
+    background: rgba(7, 13, 24, 0.55);
+  }
+
+  .stat-label {
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.05em;
+  }
+
+  .stat-value {
+    color: #dff3ff;
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-value .unit {
+    margin-left: 4px;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 11px;
+  }
+
+  .control {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .control-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    color: #c7d5e8;
+    font-size: 13.5px;
+  }
+
+  .control-head output {
+    color: var(--accent);
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 13px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 22px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 5px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.85), rgba(167, 139, 250, 0.75));
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5.5px;
+    border: 3px solid #38bdf8;
+    border-radius: 50%;
+    background: #eaf7ff;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+    transition: transform 0.15s ease;
+  }
+
+  input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.12); }
+
+  input[type="range"]::-moz-range-track {
+    height: 5px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.85), rgba(167, 139, 250, 0.75));
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: 3px solid #38bdf8;
+    border-radius: 50%;
+    background: #eaf7ff;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+  }
+
+  .buttons {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 10px;
+    margin-top: 2px;
+  }
+
+  .btn {
+    padding: 12px 14px;
+    border: none;
+    border-radius: 12px;
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+  }
+
+  .btn:active { transform: translateY(1px) scale(0.99); }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .btn.primary {
+    color: #04121f;
+    background: linear-gradient(135deg, #7dd3fc, #38bdf8 55%, #818cf8);
+    box-shadow: 0 10px 24px rgba(56, 189, 248, 0.28);
+  }
+
+  .btn.primary:hover:not(:disabled) { box-shadow: 0 12px 30px rgba(56, 189, 248, 0.42); }
+
+  .btn.ghost {
+    color: #c7d5e8;
+    background: rgba(148, 163, 184, 0.08);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+  }
+
+  .btn.ghost:hover:not(:disabled) {
+    background: rgba(148, 163, 184, 0.14);
+    border-color: rgba(148, 163, 184, 0.32);
+  }
+
+  .btn:focus-visible {
+    outline: 2px solid #7dd3fc;
+    outline-offset: 2px;
+  }
+
+  .hint {
+    margin: 0;
+    color: #71829b;
+    font-size: 12px;
+    line-height: 1.7;
+  }
+
+  footer {
+    margin-top: auto;
+    color: #5c6c84;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-align: center;
+  }
+
+  @media (max-width: 900px) {
+    .page { padding: 24px 16px; }
+    .hero { align-items: flex-start; flex-direction: column; }
+    .layout { grid-template-columns: 1fr; }
+    .canvas-card { height: clamp(320px, 50vh, 460px); }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div>
+        <h1>交互式单摆仿真</h1>
+        <p class="subtitle">非线性动力学 · RK4 数值积分 · Canvas 实时渲染</p>
+      </div>
+      <div class="badge">单文件 · 原生 JS</div>
+    </header>
+
+    <main class="layout">
+      <section class="stage">
+        <div class="canvas-card">
+          <canvas id="scene" aria-label="单摆动画画布"></canvas>
+          <div class="canvas-tag">θ'' = −(g / L) · sin θ</div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>角度 – 时间曲线</span>
+            <span class="chart-legend"><i></i> θ(t)</span>
+          </div>
+          <canvas id="chart" aria-label="角度随时间变化曲线"></canvas>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="stats">
+          <div class="stat">
+            <span class="stat-label">当前角度</span>
+            <span class="stat-value"><span id="stat-angle">30.0</span><span class="unit">°</span></span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">角速度</span>
+            <span class="stat-value"><span id="stat-omega">0.00</span><span class="unit">rad/s</span></span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">仿真时间</span>
+            <span class="stat-value"><span id="stat-time">0.00</span><span class="unit">s</span></span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">小角度周期</span>
+            <span class="stat-value"><span id="stat-period">2.01</span><span class="unit">s</span></span>
+          </div>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="length">摆长 L</label>
+            <output id="length-value" for="length">1.00 m</output>
+          </div>
+          <input id="length" type="range" min="0.2" max="3" step="0.05" value="1" />
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="angle">初始偏角 θ₀</label>
+            <output id="angle-value" for="angle">30°</output>
+          </div>
+          <input id="angle" type="range" min="1" max="179" step="1" value="30" />
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="gravity">重力加速度 g</label>
+            <output id="gravity-value" for="gravity">9.81 m/s²</output>
+          </div>
+          <input id="gravity" type="range" min="0" max="25" step="0.1" value="9.81" />
+        </div>
+
+        <div class="buttons">
+          <button id="toggle" class="btn primary" type="button" disabled>开始</button>
+          <button id="reset" class="btn ghost" type="button" disabled>重置</button>
+        </div>
+
+        <p class="hint">
+          快捷键：空格 开始 / 暂停 · R 重置<br />
+          初始偏角在仿真开始后需重置生效。
+        </p>
+      </aside>
+    </main>
+
+    <footer>非线性单摆 · 数值积分演示</footer>
+  </div>
+
+  <noscript>请启用 JavaScript 以运行仿真。</noscript>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ---------- DOM 引用 ----------
+      const sceneCanvas = document.getElementById('scene');
+      const chartCanvas = document.getElementById('chart');
+      const ctx = sceneCanvas.getContext('2d');
+      const chartCtx = chartCanvas.getContext('2d');
+
+      const lengthInput = document.getElementById('length');
+      const angleInput = document.getElementById('angle');
+      const gravityInput = document.getElementById('gravity');
+      const lengthValue = document.getElementById('length-value');
+      const angleValue = document.getElementById('angle-value');
+      const gravityValue = document.getElementById('gravity-value');
+      const toggleBtn = document.getElementById('toggle');
+      const resetBtn = document.getElementById('reset');
+
+      const statAngle = document.getElementById('stat-angle');
+      const statOmega = document.getElementById('stat-omega');
+      const statTime = document.getElementById('stat-time');
+      const statPeriod = document.getElementById('stat-period');
+
+      const DEG = Math.PI / 180;
+
+      // ---------- 参数与状态 ----------
+      const state = {
+        L: parseFloat(lengthInput.value),
+        g: parseFloat(gravityInput.value),
+        theta0: parseFloat(angleInput.value) * DEG,
+        theta: 0,
+      };
+      state.theta = state.theta0;
+
+      let sceneView = { w: 0, h: 0 };
+      let chartView = { w: 0, h: 0 };
+
+      // ---------- 画布尺寸适配（兼容高分屏） ----------
+      function fitCanvas(canvas, context) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(1, rect.width);
+        const h = Math.max(1, rect.height);
+        const pw = Math.round(w * dpr);
+        const ph = Math.round(h * dpr);
+
+        if (canvas.width !== pw || canvas.height !== ph) {
+          canvas.width = pw;
+          canvas.height = ph;
+        }
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { w, h };
+      }
+
+      function resize() {
+        sceneView = fitCanvas(sceneCanvas, ctx);
+        chartView = fitCanvas(chartCanvas, chartCtx);
+        drawScene();
+        drawChartPlaceholder();
+      }
+
+      window.addEventListener('resize', resize);
+      if ('ResizeObserver' in window) {
+        const observer = new ResizeObserver(resize);
+        observer.observe(sceneCanvas);
+        observer.observe(chartCanvas);
+      }
+
+      // ---------- 几何计算：根据摆长自适应缩放 ----------
+      function computeGeometry(w, h) {
+        const pivotX = w / 2;
+        const pivotY = Math.max(52, h * 0.14);
+        const sidePad = 44;
+        const bottomPad = 48;
+        const availableH = Math.max(80, h - pivotY - bottomPad);
+        const availableW = Math.max(80, w / 2 - sidePad);
+
+        const scaleH = availableH / Math.max(state.L + 0.45, 0.65);
+        const scaleW = availableW / Math.max(state.L + 0.12, 0.32);
+
+        return { pivotX, pivotY, scale: Math.min(scaleH, scaleW) };
+      }
+
+      // ---------- 场景绘制 ----------
+      function drawScene() {
+        const { w, h } = sceneView;
+        if (w < 2 || h < 2) return;
+
+        ctx.clearRect(0, 0, w, h);
+        drawBackdrop(w, h);
+
+        const { pivotX, pivotY, scale } = computeGeometry(w, h);
+        const lengthPx = state.L * scale;
+        const bobX = pivotX + Math.sin(state.theta) * lengthPx;
+        const bobY = pivotY + Math.cos(state.theta) * lengthPx;
+
+        drawGuides(pivotX, pivotY, lengthPx);
+        drawAngleArc(pivotX, pivotY, lengthPx);
+        drawPivot(pivotX, pivotY);
+
+        // 摆绳
+        ctx.save();
+        ctx.strokeStyle = 'rgba(203, 225, 255, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.35)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(pivotX, pivotY);
+        ctx.lineTo(bobX, bobY);
+        ctx.stroke();
+        ctx.restore();
+
+        drawBob(bobX, bobY);
+      }
+
+      // 背景：柔和光晕 + 细网格
+      function drawBackdrop(w, h) {
+        const glow = ctx.createRadialGradient(w * 0.5, h * 0.2, 0, w * 0.5, h * 0.2, Math.max(w, h) * 0.85);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.07)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0.5; x < w; x += 44) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+        }
+        for (let y = 0.5; y < h; y += 44) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 参考圆弧与竖直参考线
+      function drawGuides(px, py, lengthPx) {
+        ctx.save();
+        ctx.setLineDash([4, 7]);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.13)';
+        ctx.lineWidth = 1;
+
+        ctx.beginPath();
+        ctx.arc(px, py, lengthPx, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px, py + lengthPx + 22);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 角度扇形
+      function drawAngleArc(px, py, lengthPx) {
+        const radius = Math.min(64, Math.max(28, lengthPx * 0.32));
+        const down = Math.PI / 2;
+        const lineAngle = down - state.theta;
+        const from = Math.min(lineAngle, down);
+        const to = Math.max(lineAngle, down);
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(167, 139, 250, 0.06)';
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.arc(px, py, radius, from, to);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(167, 139, 250, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, from, to);
+        ctx.stroke();
+
+        const mid = down - state.theta / 2;
+        const labelR = radius + 16;
+        ctx.fillStyle = 'rgba(196, 181, 253, 0.9)';
+        ctx.font = '12px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('θ', px + Math.cos(mid) * labelR, py + Math.sin(mid) * labelR);
+        ctx.restore();
+      }
+
+      // 悬挂点与天花板
+      function drawPivot(px, py) {
+        ctx.save();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px - 66, py);
+        ctx.lineTo(px + 66, py);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let x = -64; x <= 52; x += 14) {
+          ctx.moveTo(px + x, py - 11);
+          ctx.lineTo(px + x + 10, py - 1);
+        }
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
+        ctx.fillStyle = '#0c1626';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.7)';
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 摆球：径向渐变 + 光晕
+      function drawBob(x, y) {
+        const r = 14;
+
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.45, r * 0.15, x, y, r * 1.15);
+        body.addColorStop(0, '#e8fbff');
+        body.addColorStop(0.35, '#7dd3fc');
+        body.addColorStop(0.75, '#38bdf8');
+        body.addColorStop(1, '#1d7fbf');
+
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = body;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(224, 242, 255, 0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      // 曲线区占位：后续接入实时数据
+      function drawChartPlaceholder() {
+        const { w, h } = chartView;
+        if (w < 2 || h < 2) return;
+
+        chartCtx.clearRect(0, 0, w, h);
+        const pad = { l: 44, r: 14, t: 12, b: 24 };
+        const plotW = Math.max(10, w - pad.l - pad.r);
+        const plotH = Math.max(10, h - pad.t - pad.b);
+
+        chartCtx.save();
+        chartCtx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+        chartCtx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const y = pad.t + (plotH / 4) * i;
+          chartCtx.beginPath();
+          chartCtx.moveTo(pad.l, y);
+          chartCtx.lineTo(pad.l + plotW, y);
+          chartCtx.stroke();
+        }
+
+        chartCtx.fillStyle = 'rgba(139, 155, 180, 0.55)';
+        chartCtx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
+        chartCtx.textAlign = 'center';
+        chartCtx.textBaseline = 'middle';
+        chartCtx.fillText('开始仿真后显示角度随时间变化', pad.l + plotW / 2, pad.t + plotH / 2);
+        chartCtx.restore();
+      }
+
+      // ---------- 滑块交互（静态预览） ----------
+      lengthInput.addEventListener('input', () => {
+        state.L = parseFloat(lengthInput.value);
+        lengthValue.textContent = state.L.toFixed(2) + ' m';
+        drawScene();
+      });
+
+      angleInput.addEventListener('input', () => {
+        state.theta0 = parseFloat(angleInput.value) * DEG;
+        state.theta = state.theta0;
+        angleValue.textContent = parseFloat(angleInput.value).toFixed(0) + '°';
+        statAngle.textContent = (state.theta / DEG).toFixed(1);
+        drawScene();
+      });
+
+      gravityInput.addEventListener('input', () => {
+        state.g = parseFloat(gravityInput.value);
+        gravityValue.textContent = state.g.toFixed(2) + ' m/s²';
+        statPeriod.textContent = state.g > 0.001
+          ? (2 * Math.PI * Math.sqrt(state.L / state.g)).toFixed(2)
+          : '—';
+      });
+
+      // 初始化渲染
+      resize();
+    })();
+  </script>
+</body>
+</html>
