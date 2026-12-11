@@ -451,6 +451,9 @@
 
       const DEG = Math.PI / 180;
       const H = 1 / 480; // 物理积分子步长（秒）
+      const SAMPLE_DT = 1 / 60; // 曲线采样间隔（秒）
+      const VIEW_SECONDS = 10; // 曲线时间窗口（秒）
+      const TRAIL_MAX = 420; // 轨迹点数量上限
 
       // ---------- 参数与状态 ----------
       const state = {
@@ -463,6 +466,9 @@
         running: false,
         started: false,
         accumulator: 0,
+        trail: [], // 摆球轨迹（以悬点为原点的米坐标）
+        samples: [], // 角度-时间采样点
+        sampleClock: 0,
       };
       state.theta = state.theta0;
 
@@ -490,7 +496,7 @@
         sceneView = fitCanvas(sceneCanvas, ctx);
         chartView = fitCanvas(chartCanvas, chartCtx);
         drawScene();
-        drawChartPlaceholder();
+        drawChart();
       }
 
       window.addEventListener('resize', resize);
@@ -529,6 +535,7 @@
         const bobY = pivotY + Math.cos(state.theta) * lengthPx;
 
         drawGuides(pivotX, pivotY, lengthPx);
+        drawTrail(pivotX, pivotY, scale);
         drawAngleArc(pivotX, pivotY, lengthPx);
         drawPivot(pivotX, pivotY);
 
@@ -587,6 +594,27 @@
         ctx.beginPath();
         ctx.moveTo(px, py);
         ctx.lineTo(px, py + lengthPx + 22);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 摆球轨迹：使用世界坐标存储，窗口缩放后仍然正确
+      function drawTrail(px, py, scale) {
+        if (state.trail.length < 2) return;
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.lineWidth = 2.2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i < state.trail.length; i++) {
+          const point = state.trail[i];
+          const x = px + point.x * scale;
+          const y = py + point.y * scale;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
         ctx.stroke();
         ctx.restore();
       }
@@ -687,32 +715,109 @@
         ctx.stroke();
       }
 
-      // 曲线区占位：后续接入实时数据
-      function drawChartPlaceholder() {
+      // 角度-时间曲线：10 秒滚动窗口
+      function drawChart() {
         const { w, h } = chartView;
         if (w < 2 || h < 2) return;
 
         chartCtx.clearRect(0, 0, w, h);
+
         const pad = { l: 44, r: 14, t: 12, b: 24 };
         const plotW = Math.max(10, w - pad.l - pad.r);
         const plotH = Math.max(10, h - pad.t - pad.b);
+        const xMax = Math.max(VIEW_SECONDS, state.t);
+        const xMin = xMax - VIEW_SECONDS;
+        const yMax = 180;
+
+        const toX = (t) => pad.l + (plotW * (t - xMin)) / (xMax - xMin);
+        const toY = (deg) => pad.t + plotH * (1 - (deg + yMax) / (yMax * 2));
 
         chartCtx.save();
-        chartCtx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+
+        // 角度刻度与横向网格
+        chartCtx.font = '10px "Cascadia Code", Consolas, monospace';
         chartCtx.lineWidth = 1;
-        for (let i = 0; i <= 4; i++) {
-          const y = pad.t + (plotH / 4) * i;
+        chartCtx.textAlign = 'right';
+        chartCtx.textBaseline = 'middle';
+        for (let deg = -180; deg <= 180; deg += 90) {
+          const y = toY(deg);
+          chartCtx.strokeStyle = deg === 0 ? 'rgba(148, 163, 184, 0.3)' : 'rgba(148, 163, 184, 0.1)';
           chartCtx.beginPath();
           chartCtx.moveTo(pad.l, y);
           chartCtx.lineTo(pad.l + plotW, y);
           chartCtx.stroke();
+          chartCtx.fillStyle = 'rgba(139, 155, 180, 0.75)';
+          chartCtx.fillText(deg + '°', pad.l - 8, y);
         }
 
-        chartCtx.fillStyle = 'rgba(139, 155, 180, 0.55)';
-        chartCtx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
+        // 时间刻度与纵向网格
         chartCtx.textAlign = 'center';
-        chartCtx.textBaseline = 'middle';
-        chartCtx.fillText('开始仿真后显示角度随时间变化', pad.l + plotW / 2, pad.t + plotH / 2);
+        chartCtx.textBaseline = 'top';
+        const firstTick = Math.ceil(xMin / 2) * 2;
+        for (let tick = firstTick; tick <= xMax + 0.001; tick += 2) {
+          const x = toX(tick);
+          chartCtx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+          chartCtx.beginPath();
+          chartCtx.moveTo(x, pad.t);
+          chartCtx.lineTo(x, pad.t + plotH);
+          chartCtx.stroke();
+          chartCtx.fillStyle = 'rgba(139, 155, 180, 0.75)';
+          chartCtx.fillText(tick.toFixed(0) + 's', x, pad.t + plotH + 7);
+        }
+
+        // 初始偏角参考线
+        const y0 = toY(state.theta0 / DEG);
+        chartCtx.strokeStyle = 'rgba(167, 139, 250, 0.35)';
+        chartCtx.setLineDash([4, 5]);
+        chartCtx.beginPath();
+        chartCtx.moveTo(pad.l, y0);
+        chartCtx.lineTo(pad.l + plotW, y0);
+        chartCtx.stroke();
+        chartCtx.setLineDash([]);
+
+        // θ(t) 曲线
+        const samples = state.samples;
+        if (samples.length > 1) {
+          const gradient = chartCtx.createLinearGradient(pad.l, 0, pad.l + plotW, 0);
+          gradient.addColorStop(0, '#38bdf8');
+          gradient.addColorStop(1, '#a78bfa');
+
+          chartCtx.strokeStyle = gradient;
+          chartCtx.lineWidth = 2;
+          chartCtx.lineJoin = 'round';
+          chartCtx.lineCap = 'round';
+          chartCtx.beginPath();
+
+          let started = false;
+          for (const sample of samples) {
+            if (sample.t < xMin) continue;
+            const x = toX(sample.t);
+            const y = toY(sample.deg);
+            if (!started) {
+              chartCtx.moveTo(x, y);
+              started = true;
+            } else {
+              chartCtx.lineTo(x, y);
+            }
+          }
+          if (started) chartCtx.stroke();
+
+          // 曲线末端亮点
+          const last = samples[samples.length - 1];
+          if (last.t >= xMin) {
+            chartCtx.fillStyle = '#eaf7ff';
+            chartCtx.beginPath();
+            chartCtx.arc(toX(last.t), toY(last.deg), 3, 0, Math.PI * 2);
+            chartCtx.fill();
+          }
+        } else {
+          chartCtx.fillStyle = 'rgba(139, 155, 180, 0.55)';
+          chartCtx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
+          chartCtx.textAlign = 'center';
+          chartCtx.textBaseline = 'middle';
+          chartCtx.fillText('开始仿真后显示角度随时间变化', pad.l + plotW / 2, pad.t + plotH / 2);
+        }
+
         chartCtx.restore();
       }
 
@@ -742,6 +847,23 @@
         state.theta = th + (h / 6) * (k1th + 2 * k2th + 2 * k3th + k4th);
         state.omega = om + (h / 6) * (k1om + 2 * k2om + 2 * k3om + k4om);
         state.t += h;
+      }
+
+      // ---------- 轨迹与角度采样 ----------
+      function recordTrail() {
+        state.trail.push({
+          x: state.L * Math.sin(state.theta),
+          y: state.L * Math.cos(state.theta),
+        });
+        if (state.trail.length > TRAIL_MAX) state.trail.shift();
+      }
+
+      function pushSample() {
+        state.samples.push({ t: state.t, deg: state.theta / DEG });
+        const cutoff = state.t - VIEW_SECONDS - 2;
+        while (state.samples.length > 2 && state.samples[0].t < cutoff) {
+          state.samples.shift();
+        }
       }
 
       // ---------- 控制与数值同步 ----------
@@ -777,16 +899,20 @@
         state.omega = 0;
         state.t = 0;
         state.accumulator = 0;
+        state.sampleClock = 0;
+        state.trail = [];
+        state.samples = [];
         updateToggle();
         syncStats();
         drawScene();
-        drawChartPlaceholder();
+        drawChart();
       }
 
       // ---------- 滑块交互 ----------
       lengthInput.addEventListener('input', () => {
         state.L = parseFloat(lengthInput.value);
         lengthValue.textContent = state.L.toFixed(2) + ' m';
+        state.trail = []; // 摆长变化后旧轨迹的几何位置不再有效
         syncStats();
         drawScene();
       });
@@ -798,8 +924,11 @@
         if (!state.started) {
           state.theta = state.theta0;
           state.omega = 0;
+          state.trail = [];
+          state.samples = [];
           syncStats();
           drawScene();
+          drawChart();
         }
       });
 
@@ -838,12 +967,20 @@
             integrate(H);
             state.accumulator -= H;
             steps += 1;
+
+            // 按固定间隔记录角度样本
+            state.sampleClock += H;
+            if (state.sampleClock >= SAMPLE_DT) {
+              state.sampleClock -= SAMPLE_DT;
+              pushSample();
+            }
           }
           if (steps === 48) state.accumulator = 0; // 防止卡顿后过度追帧
+          if (steps > 0) recordTrail();
         }
 
         drawScene();
-        drawChartPlaceholder();
+        drawChart();
         syncStats();
         requestAnimationFrame(frame);
       }
