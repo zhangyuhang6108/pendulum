@@ -123,8 +123,9 @@ E/m = ½(Lω)² + gL(1 − cos θ)
 
 ## GitHub 仓库
 
-<!-- 上传到 GitHub 后，请将下面的占位地址替换为真实仓库链接 -->
-**仓库地址：** `https://github.com/<你的用户名>/pendulum`（待补充）
+**仓库地址：** <https://github.com/zhangyuhang6108/pendulum>
+
+全部提交已通过 `git push -u origin main` 同步至远端 `main` 分支。
 
 ## 许可
 
